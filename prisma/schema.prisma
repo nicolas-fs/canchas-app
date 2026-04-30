@@ -1,0 +1,169 @@
+// =============================================================
+// schema.prisma — Canchas MVP
+// Usando Prisma 6.x con datasource url (NO v7)
+// =============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------------------
+// ENUMS
+// ------------------------------------------------------------------
+
+enum Rol {
+  JUGADOR
+  DUENO
+  ADMIN
+}
+
+enum EstadoReserva {
+  PENDIENTE_PAGO
+  CONFIRMADA
+  CANCELADA
+  COMPLETADA
+}
+
+enum EstadoPago {
+  PENDIENTE
+  PAGADO
+  REEMBOLSADO
+  FALLIDO
+}
+
+// ------------------------------------------------------------------
+// MODELOS
+// ------------------------------------------------------------------
+
+/// Usuarios de la plataforma (sincronizado con Supabase Auth)
+model User {
+  id           String    @id @default(uuid())
+  authId       String    @unique // ID de Supabase Auth
+  email        String    @unique
+  nombre       String
+  telefono     String?
+  avatarUrl    String?
+  rol          Rol       @default(JUGADOR)
+  creadoEn     DateTime  @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  // Relaciones
+  canchas      Cancha[]   @relation("DuenoCanchas")
+  reservas     Reserva[]  @relation("JugadorReservas")
+  reviews      Review[]   @relation("AutorReviews")
+
+  @@index([authId])
+  @@index([email])
+  @@index([rol])
+  @@map("users")
+}
+
+/// Cancha de fútbol registrada por un dueño
+model Cancha {
+  id           String    @id @default(uuid())
+  dueno        User      @relation("DuenoCanchas", fields: [duenoId], references: [id], onDelete: Cascade)
+  duenoId      String
+  nombre       String
+  descripcion  String?
+  direccion    String
+  ciudad       String
+  latitud      Float
+  longitud     Float
+  fotosUrls    String[]  // URLs en Supabase Storage
+  precioPorHora Decimal  @db.Decimal(10, 2)
+  moneda       String    @default("ARS")
+  capacidad    Int       @default(10)
+  tipoSuperficie String  @default("cesped_sintetico") // cesped_natural, cemento, etc.
+  amenities    String[]  // ["vestuarios", "estacionamiento", "iluminacion"]
+  horarioApertura String @default("08:00") // HH:MM
+  horarioCierre   String @default("23:00") // HH:MM
+  diasDisponibles Int[]   // [0,1,2,3,4,5,6] - 0=Domingo, 6=Sábado
+  activa       Boolean   @default(true)
+  creadoEn     DateTime  @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  // Relaciones
+  reservas     Reserva[]
+  reviews      Review[]
+  horarios     HorarioEspecial[]
+
+  @@index([duenoId])
+  @@index([ciudad])
+  @@index([activa])
+  @@index([latitud, longitud])
+  @@map("canchas")
+}
+
+/// Horarios especiales o bloques de no-disponibilidad
+model HorarioEspecial {
+  id        String   @id @default(uuid())
+  cancha    Cancha   @relation(fields: [canchaId], references: [id], onDelete: Cascade)
+  canchaId  String
+  fecha     DateTime @db.Date
+  horaInicio String  // HH:MM
+  horaFin    String  // HH:MM
+  motivo    String?
+  bloqueado Boolean  @default(true) // true=cerrado, false=horario especial abierto
+
+  @@index([canchaId, fecha])
+  @@map("horarios_especiales")
+}
+
+/// Reserva de una cancha por un jugador
+model Reserva {
+  id             String        @id @default(uuid())
+  cancha         Cancha        @relation(fields: [canchaId], references: [id])
+  canchaId       String
+  jugador        User          @relation("JugadorReservas", fields: [jugadorId], references: [id])
+  jugadorId      String
+  fecha          DateTime      @db.Date
+  horaInicio     String        // HH:MM
+  horaFin        String        // HH:MM
+  duracionMinutos Int
+  montoTotal     Decimal       @db.Decimal(10, 2)
+  moneda         String        @default("ARS")
+  estadoReserva  EstadoReserva @default(PENDIENTE_PAGO)
+  estadoPago     EstadoPago    @default(PENDIENTE)
+  codigoUnico    String        @unique @default(cuid()) // Para link de WhatsApp
+  notas          String?
+  // Mercado Pago
+  mpPreferenciaId String?
+  mpPagoId        String?
+  // Timestamps
+  creadoEn       DateTime      @default(now())
+  actualizadoEn  DateTime      @updatedAt
+
+  // Relaciones
+  review         Review?
+
+  @@index([canchaId, fecha])       // Búsqueda de disponibilidad
+  @@index([jugadorId])
+  @@index([estadoPago])
+  @@index([estadoReserva])
+  @@index([fecha])
+  @@index([codigoUnico])
+  @@map("reservas")
+}
+
+/// Reseñas post-reserva
+model Review {
+  id          String   @id @default(uuid())
+  cancha      Cancha   @relation(fields: [canchaId], references: [id])
+  canchaId    String
+  autor       User     @relation("AutorReviews", fields: [autorId], references: [id])
+  autorId     String
+  reserva     Reserva  @relation(fields: [reservaId], references: [id])
+  reservaId   String   @unique // Una review por reserva
+  calificacion Int     // 1-5
+  comentario  String?
+  creadoEn    DateTime @default(now())
+
+  @@index([canchaId])
+  @@index([autorId])
+  @@map("reviews")
+}
